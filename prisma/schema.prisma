@@ -1,0 +1,728 @@
+// ============================================================================
+// Project Vigor — Database Schema
+// Gym / Fitness Center Management Platform
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================================================
+// 1. USER & AUTH
+// ============================================================================
+
+enum UserRole {
+  MEMBER
+  TRAINER
+  FRONT_DESK
+  MAINTENANCE
+  MANAGER
+  CEO
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+model User {
+  id            String     @id @default(cuid())
+  email         String     @unique
+  passwordHash  String
+  firstName     String
+  lastName      String
+  phone         String?
+  role          UserRole
+  status        UserStatus @default(ACTIVE)
+  avatarUrl     String?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  // Role-specific profiles
+  member        Member?
+  trainer       Trainer?
+
+  // Common relations
+  notifications     Notification[]
+  documentsCreated  Document[]        @relation("DocumentCreator")
+  documentAccess    DocumentAccess[]
+  tasksAssigned     OperationalTask[] @relation("TaskAssignee")
+  tasksCreated      OperationalTask[] @relation("TaskCreator")
+  staffShifts       StaffShift[]
+  auditLogs         AuditLog[]
+
+  @@index([email])
+  @@index([role])
+  @@map("users")
+}
+
+// ============================================================================
+// 2. MEMBERS & MEMBERSHIPS (PRD 4)
+// ============================================================================
+
+enum MembershipStatus {
+  ACTIVE
+  FROZEN
+  EXPIRED
+  CANCELLED
+  PENDING
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+  PREFER_NOT_TO_SAY
+}
+
+model Member {
+  id               String   @id @default(cuid())
+  userId           String   @unique
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dateOfBirth      DateTime?
+  gender           Gender?
+  emergencyContact String?
+  emergencyPhone   String?
+  healthNotes      String?  @db.Text
+  joinDate         DateTime @default(now())
+
+  // Relations
+  memberships      Membership[]
+  assessments      Assessment[]
+  progressLogs     ProgressLog[]
+  bookings         Booking[]
+  checkIns         CheckIn[]
+  guestPasses      GuestPass[]
+
+  @@map("members")
+}
+
+model MembershipPlan {
+  id            String   @id @default(cuid())
+  name          String
+  description   String?  @db.Text
+  durationDays  Int
+  price         Decimal  @db.Decimal(10, 2)
+  currency      String   @default("ETB")
+  features      String[] @default([])
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  memberships   Membership[]
+
+  @@map("membership_plans")
+}
+
+model Membership {
+  id          String           @id @default(cuid())
+  memberId   String
+  member      Member           @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  planId      String
+  plan        MembershipPlan   @relation(fields: [planId], references: [id])
+  startDate   DateTime
+  endDate     DateTime
+  status      MembershipStatus @default(ACTIVE)
+  frozenAt    DateTime?
+  frozenUntil DateTime?
+  cancelledAt DateTime?
+  notes       String?          @db.Text
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@index([memberId])
+  @@index([status])
+  @@index([endDate])
+  @@map("memberships")
+}
+
+// ============================================================================
+// 3. ASSESSMENTS & PROGRESS (PRD 4)
+// ============================================================================
+
+model Assessment {
+  id              String   @id @default(cuid())
+  memberId        String
+  member          Member   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  assessedById    String?
+  assessedBy      Trainer? @relation("TrainerAssessments", fields: [assessedById], references: [id])
+  assessmentDate  DateTime @default(now())
+
+  // Body metrics
+  weight          Decimal? @db.Decimal(5, 2)
+  height          Decimal? @db.Decimal(5, 2)
+  bodyFatPercent  Decimal? @db.Decimal(5, 2)
+  bmi             Decimal? @db.Decimal(5, 2)
+  waist           Decimal? @db.Decimal(5, 2)
+  chest           Decimal? @db.Decimal(5, 2)
+  hips            Decimal? @db.Decimal(5, 2)
+  arms            Decimal? @db.Decimal(5, 2)
+
+  // Fitness tests
+  fitnessNotes    String?  @db.Text
+  goals           String?  @db.Text
+  recommendations String?  @db.Text
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([memberId])
+  @@map("assessments")
+}
+
+model ProgressLog {
+  id             String   @id @default(cuid())
+  memberId       String
+  member         Member   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  logDate        DateTime @default(now())
+  weight         Decimal? @db.Decimal(5, 2)
+  bodyFatPercent Decimal? @db.Decimal(5, 2)
+  notes          String?  @db.Text
+
+  @@index([memberId])
+  @@index([logDate])
+  @@map("progress_logs")
+}
+
+// ============================================================================
+// 4. BOOKINGS & SCHEDULING (PRD 4.3-4.4)
+// ============================================================================
+
+enum BookingStatus {
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+  NO_SHOW
+}
+
+enum DayOfWeek {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+}
+
+model ClassSchedule {
+  id          String    @id @default(cuid())
+  name        String
+  description String?   @db.Text
+  trainerId   String?
+  trainer     Trainer?  @relation("ClassTrainer", fields: [trainerId], references: [id])
+  dayOfWeek   DayOfWeek
+  startTime   String                // HH:mm format
+  endTime     String                // HH:mm format
+  capacity    Int
+  location    String?
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  bookings    Booking[]
+
+  @@map("class_schedules")
+}
+
+model Booking {
+  id            String        @id @default(cuid())
+  memberId      String
+  member        Member        @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  classId       String?
+  classSchedule ClassSchedule? @relation(fields: [classId], references: [id])
+  sessionId     String?
+  session       PersonalTrainingSession? @relation(fields: [sessionId], references: [id])
+  bookingDate   DateTime
+  status        BookingStatus @default(CONFIRMED)
+  cancelledAt   DateTime?
+  notes         String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([memberId])
+  @@index([bookingDate])
+  @@index([status])
+  @@map("bookings")
+}
+
+model PersonalTrainingSession {
+  id          String   @id @default(cuid())
+  trainerId   String
+  trainer     Trainer  @relation("TrainerSessions", fields: [trainerId], references: [id])
+  date        DateTime
+  startTime   String               // HH:mm format
+  endTime     String               // HH:mm format
+  location    String?
+  notes       String?  @db.Text
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  bookings    Booking[]
+
+  @@index([trainerId])
+  @@index([date])
+  @@map("personal_training_sessions")
+}
+
+// ============================================================================
+// 5. CHECK-IN & ATTENDANCE (PRD 4.5-4.6)
+// ============================================================================
+
+enum CheckInMethod {
+  QR_CODE
+  PIN
+  MANUAL
+}
+
+model CheckIn {
+  id          String        @id @default(cuid())
+  memberId    String
+  member      Member        @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  method      CheckInMethod
+  checkInAt   DateTime      @default(now())
+  checkOutAt  DateTime?
+  verifiedBy  String?       // Front desk user ID if manual
+
+  @@index([memberId])
+  @@index([checkInAt])
+  @@map("check_ins")
+}
+
+// ============================================================================
+// 6. TRAINERS & COACHES (PRD 5)
+// ============================================================================
+
+model Trainer {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  specializations String[] @default([])
+  certifications  String[] @default([])
+  bio             String?  @db.Text
+  hireDate        DateTime @default(now())
+
+  // Relations
+  assessments     Assessment[]            @relation("TrainerAssessments")
+  classes         ClassSchedule[]         @relation("ClassTrainer")
+  sessions        PersonalTrainingSession[] @relation("TrainerSessions")
+  scheduleBlocks  TrainerSchedule[]
+
+  @@map("trainers")
+}
+
+model TrainerSchedule {
+  id         String    @id @default(cuid())
+  trainerId  String
+  trainer    Trainer   @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+  dayOfWeek  DayOfWeek
+  startTime  String               // HH:mm format
+  endTime    String               // HH:mm format
+  isActive   Boolean   @default(true)
+
+  @@index([trainerId])
+  @@map("trainer_schedules")
+}
+
+// ============================================================================
+// 7. FRONT DESK OPERATIONS (PRD 6)
+// ============================================================================
+
+model GuestPass {
+  id          String   @id @default(cuid())
+  guestName   String
+  guestPhone  String?
+  guestEmail  String?
+  invitedById String?
+  invitedBy   Member?  @relation(fields: [invitedById], references: [id])
+  visitDate   DateTime @default(now())
+  notes       String?
+  createdAt   DateTime @default(now())
+
+  @@index([visitDate])
+  @@map("guest_passes")
+}
+
+// ============================================================================
+// 8. MAINTENANCE & TICKETS (PRD 7)
+// ============================================================================
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+model MaintenanceTicket {
+  id            String         @id @default(cuid())
+  title         String
+  description   String         @db.Text
+  status        TicketStatus   @default(OPEN)
+  priority      TicketPriority @default(MEDIUM)
+  reportedById  String?        // User who reported
+  assignedToId  String?        // Maintenance staff
+  equipmentId   String?
+  equipment     Equipment?     @relation(fields: [equipmentId], references: [id])
+  location      String?
+  resolvedAt    DateTime?
+  resolutionNote String?       @db.Text
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  logs          MaintenanceLog[]
+
+  @@index([status])
+  @@index([priority])
+  @@map("maintenance_tickets")
+}
+
+model MaintenanceLog {
+  id         String            @id @default(cuid())
+  ticketId   String
+  ticket     MaintenanceTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  action     String
+  notes      String?           @db.Text
+  loggedById String?
+  createdAt  DateTime          @default(now())
+
+  @@index([ticketId])
+  @@map("maintenance_logs")
+}
+
+// ============================================================================
+// 9. EQUIPMENT & INVENTORY (PRD 5.2)
+// ============================================================================
+
+enum EquipmentStatus {
+  OPERATIONAL
+  NEEDS_REPAIR
+  OUT_OF_SERVICE
+  RETIRED
+}
+
+model Equipment {
+  id                String          @id @default(cuid())
+  name              String
+  category          String
+  brand             String?
+  model             String?
+  serialNumber      String?         @unique
+  purchaseDate      DateTime?
+  warrantyExpiry    DateTime?
+  location          String?
+  status            EquipmentStatus @default(OPERATIONAL)
+  notes             String?         @db.Text
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  maintenanceTickets MaintenanceTicket[]
+  maintenanceSchedules EquipmentMaintenanceSchedule[]
+
+  @@index([category])
+  @@index([status])
+  @@map("equipment")
+}
+
+model EquipmentMaintenanceSchedule {
+  id            String    @id @default(cuid())
+  equipmentId   String
+  equipment     Equipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  description   String
+  intervalDays  Int                  // Every N days
+  lastCompleted DateTime?
+  nextDue       DateTime
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([nextDue])
+  @@map("equipment_maintenance_schedules")
+}
+
+model InventoryItem {
+  id             String   @id @default(cuid())
+  name           String
+  category       String
+  quantity       Int      @default(0)
+  unit           String   @default("pcs")
+  reorderLevel   Int      @default(0)
+  supplier       String?
+  lastRestocked  DateTime?
+  notes          String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([category])
+  @@map("inventory_items")
+}
+
+// ============================================================================
+// 10. MANAGER & OPERATIONS (PRD 8)
+// ============================================================================
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+  CANCELLED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+model OperationalTask {
+  id           String       @id @default(cuid())
+  title        String
+  description  String?      @db.Text
+  status       TaskStatus   @default(TODO)
+  priority     TaskPriority @default(MEDIUM)
+  assigneeId   String?
+  assignee     User?        @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  createdById  String?
+  createdBy    User?        @relation("TaskCreator", fields: [createdById], references: [id])
+  dueDate      DateTime?
+  completedAt  DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@index([assigneeId])
+  @@index([status])
+  @@index([dueDate])
+  @@map("operational_tasks")
+}
+
+model StaffShift {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date       DateTime
+  startTime  String               // HH:mm format
+  endTime    String               // HH:mm format
+  role       UserRole
+  notes      String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([date])
+  @@map("staff_shifts")
+}
+
+// ============================================================================
+// 11. DOCUMENTS & VAULT (PRD 8-9)
+// ============================================================================
+
+enum DocumentType {
+  CONTRACT
+  WAIVER
+  POLICY
+  REPORT
+  OTHER
+}
+
+enum AccessLevel {
+  PUBLIC
+  STAFF
+  MANAGER
+  CEO
+}
+
+model Document {
+  id          String       @id @default(cuid())
+  title       String
+  type        DocumentType
+  fileUrl     String
+  fileSize    Int?
+  mimeType    String?
+  accessLevel AccessLevel  @default(STAFF)
+  createdById String
+  createdBy   User         @relation("DocumentCreator", fields: [createdById], references: [id])
+  description String?      @db.Text
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  accessList  DocumentAccess[]
+
+  @@index([type])
+  @@index([accessLevel])
+  @@map("documents")
+}
+
+model DocumentAccess {
+  id         String   @id @default(cuid())
+  documentId String
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  canEdit    Boolean  @default(false)
+  grantedAt  DateTime @default(now())
+
+  @@unique([documentId, userId])
+  @@map("document_access")
+}
+
+// ============================================================================
+// 12. EXECUTIVE REPORTING & METRICS (PRD 9)
+// ============================================================================
+
+enum MetricType {
+  REVENUE
+  MEMBER_COUNT
+  RETENTION_RATE
+  CHURN_RATE
+  OCCUPANCY
+  CHECK_IN_COUNT
+  AVERAGE_VISIT_DURATION
+  NEW_SIGNUPS
+  TICKET_RESOLUTION_TIME
+  EQUIPMENT_UTILIZATION
+}
+
+model DashboardMetric {
+  id         String     @id @default(cuid())
+  type       MetricType
+  value      Decimal    @db.Decimal(12, 4)
+  unit       String?
+  periodStart DateTime
+  periodEnd   DateTime
+  computedAt  DateTime  @default(now())
+  metadata   Json?                    // Flexible extra data
+
+  @@index([type])
+  @@index([periodStart, periodEnd])
+  @@map("dashboard_metrics")
+}
+
+model Report {
+  id          String   @id @default(cuid())
+  title       String
+  type        String              // "monthly_revenue", "member_retention", etc.
+  dateFrom    DateTime
+  dateTo      DateTime
+  format      String   @default("pdf")
+  fileUrl     String?
+  generatedAt DateTime @default(now())
+  generatedById String?
+  metadata    Json?
+
+  @@index([type])
+  @@index([generatedAt])
+  @@map("reports")
+}
+
+// ============================================================================
+// 13. NOTIFICATIONS & AUTOMATION (PRD 11)
+// ============================================================================
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  SMS
+  PUSH
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  READ
+  FAILED
+}
+
+model Notification {
+  id         String             @id @default(cuid())
+  userId     String
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title      String
+  body       String             @db.Text
+  channel    NotificationChannel @default(IN_APP)
+  status     NotificationStatus  @default(PENDING)
+  readAt     DateTime?
+  sentAt     DateTime?
+  metadata   Json?
+  createdAt  DateTime           @default(now())
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+model NotificationTemplate {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  subject   String
+  body      String   @db.Text
+  channel   NotificationChannel @default(IN_APP)
+  variables String[] @default([])          // Template variable names
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  automationRules AutomationRule[]
+
+  @@map("notification_templates")
+}
+
+enum TriggerEvent {
+  MEMBER_INACTIVE_7_DAYS
+  MEMBER_INACTIVE_30_DAYS
+  MEMBERSHIP_EXPIRING_SOON
+  MEMBERSHIP_EXPIRED
+  EQUIPMENT_MAINTENANCE_DUE
+  TICKET_OVERDUE
+  NEW_MEMBER_WELCOME
+  BOOKING_REMINDER
+  ASSESSMENT_DUE
+}
+
+model AutomationRule {
+  id            String       @id @default(cuid())
+  name          String
+  triggerEvent  TriggerEvent
+  templateId    String?
+  template      NotificationTemplate? @relation(fields: [templateId], references: [id])
+  isActive      Boolean      @default(true)
+  config        Json?                       // Rule-specific parameters
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@map("automation_rules")
+}
+
+// ============================================================================
+// 14. AUDIT LOG
+// ============================================================================
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+  action     String
+  entity     String
+  entityId   String?
+  oldValue   Json?
+  newValue   Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+  @@index([entity, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
